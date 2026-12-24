@@ -135,8 +135,10 @@ vote and weight. The UI renders all of them.
 
 ## The forecast engine
 
-Three models, ensembled by **inverse-RMSE weights from a walk-forward backtest** — a model only
-earns weight by actually predicting held-out data:
+We choose **inverse-RMSE weights** on an earlier walk-forward window and freeze them
+for the following test window. Each window uses up to 40 bars by default. Short histories
+split the bars after warmup evenly, with at least five per window. If either window would
+be shorter, the forecast is unavailable.
 
 | Model | Method |
 |---|---|

@@ -443,7 +443,7 @@ export interface ForecastResult {
 export interface ForecastOptions {
   /** Restrict the candidate pool. Used to measure what each model actually adds. */
   allow?: ModelName[]
-  /** Out-of-sample walk-forward window. Larger = slower but a tighter error bar. */
+  /** Maximum steps per walk-forward window (minimum 5). */
   steps?: number
   /** Force EWMA bands even where GARCH would fit — for calibration comparisons. */
   noGarch?: boolean
@@ -456,10 +456,11 @@ export function computeForecast(
   opts: ForecastOptions = {}
 ): ForecastResult | null {
   const allow = opts.allow ?? BASELINE_MODELS
-  const steps = opts.steps ?? 40
   const prices = candles.map((c) => c.c)
   const vols = candles.map((c) => c.v)
-  if (prices.length < AR_ORDER + 20) return null
+  const available = prices.length - (AR_ORDER + 10)
+  const steps = Math.min(opts.steps ?? 40, Math.floor(available / 2))
+  if (!Number.isInteger(steps) || steps < 5) return null
 
   const lastPrice = prices[prices.length - 1]
   const lastT = candles[candles.length - 1].t
@@ -509,19 +510,18 @@ export function computeForecast(
   const ridgePath = useLearned ? learnedPath('ridge') : new Array(horizon).fill(lastPrice)
   const gbmPath = useLearned ? learnedPath('gbm') : new Array(horizon).fill(lastPrice)
 
-  // Inverse-RMSE weights — a model only earns weight by predicting held-out data better
+  // Freeze weights before the first ensemble test target.
+  const calibrationPrices = prices.slice(0, -steps)
+  const calibrationVols = vols.slice(0, -steps)
   const models: ModelName[] = (useLearned ? ALL_MODELS : BASELINE_MODELS).filter((m) =>
     allow.includes(m)
   )
-  const metrics = Object.fromEntries(models.map((m) => [m, walkForward(prices, m, steps, vols)])) as Record<
-    ModelName,
-    ReturnType<typeof walkForward>
-  >
   const rawW = models.map((m) => {
-    const v = metrics[m].rmse
+    const v = walkForward(calibrationPrices, m, steps, calibrationVols).rmse
     return Number.isFinite(v) && v > 0 ? 1 / v : 0
   })
-  const wSum = rawW.reduce((a, b) => a + b, 0) || 1
+  if (rawW.every((weight) => weight === 0)) rawW.fill(1)
+  const wSum = rawW.reduce((a, b) => a + b, 0)
   const w = Object.fromEntries(models.map((m, i) => [m, rawW[i] / wSum])) as Record<ModelName, number>
 
   const path = Array.from({ length: horizon }, (_, i) => {
@@ -560,12 +560,12 @@ export function computeForecast(
       nTest: bm.nTest,
       nDirectional: bm.nDirectional,
       nCorrect: bm.nCorrect,
-      method: 'walk-forward one-step on the weighted ensemble, out-of-sample',
+      method: 'one-step walk-forward on a later holdout with fixed ensemble weights',
     },
     weights: Object.fromEntries(models.map((m) => [m, +w[m].toFixed(3)])),
     methodology:
-      `Ensemble of geometric drift, AR(5) on log returns, and a random-walk baseline, weighted by inverse RMSE from a walk-forward backtest. In practice those three score so similarly that the weights land near a third each — no model dominates, and we show that rather than tuning until one appears to. Bands come from ${
-        garch ? 'a GARCH(1,1) fit by maximum likelihood' : 'EWMA volatility (history too short for GARCH)'
-      }; over 1,200 held-out 5-day tests the GARCH band caught 94.8% of outcomes against the 95% it claims, where the EWMA band it replaced caught only 91.7%. Direction is a different story: measured across 1,500 out-of-sample calls the hit-rate is ~50%, i.e. no edge. Ridge regression and gradient-boosted trees were implemented, measured, and left out for failing to beat this. Use the bands, not the midline.`,
+      `We estimate inverse-RMSE weights over ${steps} one-step walk-forward predictions, using equal weights if no positive finite RMSE is available. We freeze the weights and measure MAE, RMSE and directional hit rate only on the next ${steps} bars. Each prediction uses only earlier bars. Bands use ${
+        garch ? 'GARCH(1,1)' : 'EWMA volatility'
+      }.`,
   }
 }
