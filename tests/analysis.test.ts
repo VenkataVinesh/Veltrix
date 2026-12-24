@@ -75,6 +75,30 @@ describe('computeForecast', () => {
     expect(width.at(-1)!).toBeGreaterThan(width[0])
   })
 
+  it('keeps weights fixed when only synthetic holdout prices change', () => {
+    const prices = walk(200, 3)
+    const changed = prices.map((bar, i) =>
+      i < 160 ? bar : { ...bar, c: bar.c * (i % 2 ? 1.2 : 0.8) }
+    )
+    const scored = computeForecast('X', changed)!
+    expect(scored.weights).toEqual(f.weights)
+    expect(scored.backtest.nTest).toBe(40)
+    expect(scored.backtest.rmse).toBeGreaterThan(f.backtest.rmse)
+  })
+
+  it('requires five points per window after warmup', () => {
+    expect(computeForecast('X', walk(24))).toBeNull()
+    expect(computeForecast('X', walk(25))!.backtest.nTest).toBe(5)
+    expect(computeForecast('X', walk(100), 14, { steps: 4 })).toBeNull()
+  })
+
+  it('uses equal weights when synthetic calibration prices are flat', () => {
+    const flat = walk(100).map((bar) => ({ ...bar, o: 100, h: 100, l: 100, c: 100 }))
+    const result = computeForecast('X', flat)!
+    expect(result.weights).toEqual({ drift_ewma: 0.333, ar: 0.333, naive: 0.333 })
+    expect(result.backtest.rmse).toBe(0)
+  })
+
   it('ensemble weights are a probability vector', () => {
     const total = Object.values(f.weights).reduce((a, b) => a + b, 0)
     expect(total).toBeCloseTo(1, 2)
