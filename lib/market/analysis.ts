@@ -112,8 +112,16 @@ export interface SignalResult {
   methodology: string
 }
 
-export function computeSignal(symbol: string, candles: Candle[]): SignalResult | null {
-  if (candles.length < 30) return null
+export function computeSignal(symbol: string, rows: Candle[]): SignalResult | null {
+  const byTime = new Map<number, Candle>()
+  for (const row of rows) {
+    if (!row || !Number.isFinite(row.t)) continue
+    if (![row.o, row.h, row.l, row.c].every((price) => Number.isFinite(price) && price > 0)) continue
+    if (!Number.isFinite(row.v) || row.v < 0) continue
+    byTime.set(row.t, row)
+  }
+  if (byTime.size < 30) return null
+  const candles = Array.from(byTime.values()).sort((a, b) => a.t - b.t)
 
   const closes = candles.map((c) => c.c)
   const price = closes[closes.length - 1]
