@@ -31,6 +31,23 @@ describe('indicators', () => {
 })
 
 describe('computeSignal', () => {
+  it.each([null, NaN, 0])('excludes a %s close before counting bars', (c) => {
+    const rows = walk(30)
+    Object.assign(rows[29], { c })
+    expect(computeSignal('X', rows)).toBeNull()
+  })
+
+  it('uses the last valid update for a duplicate timestamp', () => {
+    const rows = walk(30)
+    const stale = { ...rows[0], t: rows[29].t }
+    expect(computeSignal('X', [stale, ...rows])).toEqual(computeSignal('X', rows))
+  })
+
+  it('scores out-of-order bars in chronological order', () => {
+    const rows = walk(30)
+    expect(computeSignal('X', [...rows].reverse())).toEqual(computeSignal('X', rows))
+  })
+
   it('refuses to score fewer than 30 bars', () => {
     expect(computeSignal('X', walk(29))).toBeNull()
   })
