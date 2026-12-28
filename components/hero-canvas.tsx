@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { prefersReducedMotion } from '@/lib/use-lenis'
 
 /**
@@ -18,9 +18,122 @@ import { prefersReducedMotion } from '@/lib/use-lenis'
 const LIME = [198, 242, 78] as const
 const LAYERS = 5
 
-export function HeroCanvas({ series }: { series: number[] }) {
+export const HERO_MIN_POINTS = 9
+export const HERO_30D_MIN_POINTS = 28
+export const HERO_30D_MIN_SPAN_DAYS = 28
+const SECONDS_PER_DAY = 86_400
+
+export type HeroSeriesSource = 'live' | 'cached' | 'none'
+export type HeroFeedState = 'loading' | 'unavailable' | 'cached' | 'partial' | 'live-30d'
+
+export interface HeroCandlePoint {
+  t: number
+  c: number
+}
+
+export interface HeroCandleResolution {
+  state: HeroFeedState
+  source: HeroSeriesSource
+  series: number[]
+  validCount: number
+  spanDays: number
+}
+
+export function getHeroSeries(series: number[]): number[] {
+  const valid = series.filter((v) => Number.isFinite(v) && v > 0)
+  return valid.length >= HERO_MIN_POINTS ? valid : []
+}
+
+export function resolveHeroCandles(input: {
+  candles?: HeroCandlePoint[]
+  isError?: boolean
+  unavailable?: boolean
+  hasData?: boolean
+}): HeroCandleResolution {
+  const { candles, isError = false, unavailable = false, hasData = candles !== undefined } = input
+
+  if (unavailable) {
+    return { state: 'unavailable', source: 'none', series: [], validCount: 0, spanDays: 0 }
+  }
+
+  const validCandles = (candles ?? []).filter(
+    (point) =>
+      Number.isFinite(point.t) &&
+      point.t > 0 &&
+      Number.isFinite(point.c) &&
+      point.c > 0
+  )
+
+  const hasDrawable = validCandles.length >= HERO_MIN_POINTS
+  const series = hasDrawable ? validCandles.map((point) => point.c) : []
+
+  let minT = Infinity
+  let maxT = -Infinity
+  const uniqueTimestamps = new Set<number>()
+  for (const point of validCandles) {
+    if (point.t < minT) minT = point.t
+    if (point.t > maxT) maxT = point.t
+    uniqueTimestamps.add(point.t)
+  }
+  const spanDays =
+    validCandles.length >= 2 && Number.isFinite(minT) && Number.isFinite(maxT)
+      ? (maxT - minT) / SECONDS_PER_DAY
+      : 0
+
+  if (isError) {
+    if (hasDrawable) {
+      return {
+        state: 'cached',
+        source: 'cached',
+        series,
+        validCount: validCandles.length,
+        spanDays,
+      }
+    }
+    return { state: 'unavailable', source: 'none', series: [], validCount: validCandles.length, spanDays }
+  }
+
+  if (!hasData) {
+    return { state: 'loading', source: 'none', series: [], validCount: 0, spanDays: 0 }
+  }
+
+  if (!hasDrawable) {
+    return {
+      state: 'unavailable',
+      source: 'none',
+      series: [],
+      validCount: validCandles.length,
+      spanDays,
+    }
+  }
+
+  const coversThirtyDays =
+    uniqueTimestamps.size >= HERO_30D_MIN_POINTS && spanDays >= HERO_30D_MIN_SPAN_DAYS
+
+  return {
+    state: coversThirtyDays ? 'live-30d' : 'partial',
+    source: 'live',
+    series,
+    validCount: validCandles.length,
+    spanDays,
+  }
+}
+
+export function HeroCanvas({
+  series,
+  source,
+}: {
+  series: number[]
+  source?: HeroSeriesSource
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const pointer = useRef({ x: 0.5, y: 0.5, tx: 0.5, ty: 0.5 })
+  const drawableSeries = useMemo(
+    () => (source === 'none' ? [] : getHeroSeries(series)),
+    [series, source]
+  )
+  const resolvedSource: HeroSeriesSource =
+    drawableSeries.length === 0 ? 'none' : (source ?? 'live')
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -28,12 +141,13 @@ export function HeroCanvas({ series }: { series: number[] }) {
     const ctx = canvas.getContext('2d', { alpha: true })
     if (!ctx) return
 
+    if (drawableSeries.length === 0) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      return
+    }
+
     const reduce = prefersReducedMotion()
-    // Fall back to a gentle synthetic wave if the feed hasn't arrived yet,
-    // so the hero is never blank.
-    const data = series.length > 8
-      ? series
-      : Array.from({ length: 120 }, (_, i) => Math.sin(i / 9) * 0.5 + Math.sin(i / 23) * 0.3)
+    const data = drawableSeries
 
     const min = Math.min(...data)
     const max = Math.max(...data)
@@ -130,12 +244,13 @@ export function HeroCanvas({ series }: { series: number[] }) {
       window.removeEventListener('resize', resize)
       window.removeEventListener('pointermove', onPointer)
     }
-  }, [series])
+  }, [drawableSeries])
 
   return (
     <canvas
       ref={canvasRef}
       aria-hidden="true"
+      data-series-source={resolvedSource}
       className="absolute inset-0 h-full w-full"
     />
   )

@@ -1,12 +1,12 @@
 'use client'
 
-import { useRef } from 'react'
+import { useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, ArrowDown } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useLenis } from '@/lib/use-lenis'
-import { HeroCanvas } from '@/components/hero-canvas'
+import { HeroCanvas, resolveHeroCandles, type HeroFeedState } from '@/components/hero-canvas'
 import {
   Preloader, SplitText, Reveal, Magnetic, Cursor, Marquee, CountUp,
   PinnedGallery, Grain, ScrollProgress, HighlightText, DrawChart, Parallax,
@@ -67,14 +67,43 @@ export function LandingView() {
     queryFn: () => api.quotes(['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'AVAX']),
     refetchInterval: 30_000,
   })
-  const { data: candleData } = useQuery({
+  const { data: candleData, isError: candlesError } = useQuery({
     queryKey: ['candles', 'BTC', 30],
     queryFn: () => api.candles('BTC', 30),
   })
 
   const quotes = quoteData?.quotes ?? []
   const btc = quotes.find((q) => q.symbol === 'BTC')
-  const series = (candleData?.candles ?? []).map((c) => c.c)
+  const hero = useMemo(
+    () =>
+      resolveHeroCandles({
+        candles: candleData?.candles,
+        isError: candlesError,
+        unavailable: Boolean(candleData?.unavailable),
+        hasData: candleData !== undefined,
+      }),
+    [candleData, candlesError]
+  )
+
+  const heroStatusLabel: Record<Exclude<HeroFeedState, 'live-30d'>, string> = {
+    loading: 'loading live BTC candles',
+    unavailable: 'live BTC candles unavailable',
+    cached: 'cached BTC candles (live refresh failed)',
+    partial: 'partial live BTC feed (under 30 days)',
+  }
+
+  const heroDescription: Record<HeroFeedState, string> = {
+    'live-30d':
+      'An analytics terminal that tells you when there is no edge. Every number traces back to the data behind it: the shape above is the last 30 days of Bitcoin, drawn from the same feed the app runs on.',
+    partial:
+      'An analytics terminal that tells you when there is no edge. Every number traces back to the data behind it: the shape above is drawn from the live Bitcoin closes currently returned by the feed (less than 30 days of history).',
+    cached:
+      'An analytics terminal that tells you when there is no edge. Every number traces back to the data behind it. The curve above shows cached Bitcoin candles because the latest live feed refresh failed.',
+    loading:
+      'An analytics terminal that tells you when there is no edge. Every number traces back to the data behind it. Loading the live 30-day Bitcoin candle feed before drawing the background curve.',
+    unavailable:
+      'An analytics terminal that tells you when there is no edge. Every number traces back to the data behind it. The live 30-day Bitcoin candle feed is unavailable, so no background curve is drawn.',
+  }
 
   return (
     <div className="relative bg-background">
@@ -106,18 +135,23 @@ export function LandingView() {
       {/* ─── Hero ─── */}
       <section ref={heroRef} className="relative flex h-[100svh] flex-col justify-end overflow-hidden">
         <div ref={heroCanvasRef} className="absolute inset-0 will-change-transform">
-          <HeroCanvas series={series} />
+          <HeroCanvas series={hero.series} source={hero.source} />
         </div>
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/85 via-transparent to-background" />
 
         <div ref={heroContentRef} className="relative mx-auto w-full max-w-[1600px] px-6 pb-[9vh] md:px-12">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="status-dot live" />
             <span className="eyebrow">
               {btc
                 ? `BTC ${fmtPrice(btc.price)} · ${btc.change >= 0 ? '+' : ''}${btc.change.toFixed(2)}% 24h`
                 : 'Connecting to live feed'}
             </span>
+            {hero.state !== 'live-30d' && (
+              <span className="eyebrow">
+                · Background curve: {heroStatusLabel[hero.state]}
+              </span>
+            )}
           </div>
 
           <h1 className="mt-7 text-[clamp(2.8rem,9.5vw,9rem)] font-semibold leading-[0.92] tracking-[-0.045em]">
@@ -130,9 +164,7 @@ export function LandingView() {
 
           <div className="mt-10 flex flex-col gap-8 md:flex-row md:items-end md:justify-between">
             <p className="max-w-lg text-lg leading-relaxed text-muted-foreground">
-              An analytics terminal that tells you when there is no edge. Every number
-              traces back to the data behind it — the shape above is the last 30 days of
-              Bitcoin, drawn from the same feed the app runs on.
+              {heroDescription[hero.state]}
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <Magnetic>
@@ -219,7 +251,7 @@ export function LandingView() {
             )}
           </div>
 
-          <DrawChart series={series} className="mt-14 h-[260px] w-full md:h-[340px]" />
+          <DrawChart series={hero.series} className="mt-14 h-[260px] w-full md:h-[340px]" />
 
           <p className="mt-8 max-w-xl text-sm leading-relaxed text-muted-foreground">
             Drawn from the same CoinGecko OHLC response the terminal uses. Nothing here is
