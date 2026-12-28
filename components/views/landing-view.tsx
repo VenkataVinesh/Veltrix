@@ -6,7 +6,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, ArrowDown } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useLenis } from '@/lib/use-lenis'
-import { HeroCanvas } from '@/components/hero-canvas'
+import { HeroCanvas, hasLiveHeroSeries } from '@/components/hero-canvas'
 import {
   Preloader, SplitText, Reveal, Magnetic, Cursor, Marquee, CountUp,
   PinnedGallery, Grain, ScrollProgress, HighlightText, DrawChart, Parallax,
@@ -67,7 +67,7 @@ export function LandingView() {
     queryFn: () => api.quotes(['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'AVAX']),
     refetchInterval: 30_000,
   })
-  const { data: candleData } = useQuery({
+  const { data: candleData, isError: candlesError } = useQuery({
     queryKey: ['candles', 'BTC', 30],
     queryFn: () => api.candles('BTC', 30),
   })
@@ -75,6 +75,9 @@ export function LandingView() {
   const quotes = quoteData?.quotes ?? []
   const btc = quotes.find((q) => q.symbol === 'BTC')
   const series = (candleData?.candles ?? []).map((c) => c.c)
+  const liveHero = hasLiveHeroSeries(series)
+  const candlesUnavailable =
+    candlesError || Boolean(candleData?.unavailable) || (candleData !== undefined && !liveHero)
 
   return (
     <div className="relative bg-background">
@@ -111,13 +114,18 @@ export function LandingView() {
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/85 via-transparent to-background" />
 
         <div ref={heroContentRef} className="relative mx-auto w-full max-w-[1600px] px-6 pb-[9vh] md:px-12">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="status-dot live" />
             <span className="eyebrow">
               {btc
                 ? `BTC ${fmtPrice(btc.price)} · ${btc.change >= 0 ? '+' : ''}${btc.change.toFixed(2)}% 24h`
                 : 'Connecting to live feed'}
             </span>
+            {!liveHero && (
+              <span className="eyebrow">
+                · Background wave: synthetic placeholder ({candlesUnavailable ? 'live BTC candles unavailable' : 'loading live BTC candles'})
+              </span>
+            )}
           </div>
 
           <h1 className="mt-7 text-[clamp(2.8rem,9.5vw,9rem)] font-semibold leading-[0.92] tracking-[-0.045em]">
@@ -130,9 +138,9 @@ export function LandingView() {
 
           <div className="mt-10 flex flex-col gap-8 md:flex-row md:items-end md:justify-between">
             <p className="max-w-lg text-lg leading-relaxed text-muted-foreground">
-              An analytics terminal that tells you when there is no edge. Every number
-              traces back to the data behind it — the shape above is the last 30 days of
-              Bitcoin, drawn from the same feed the app runs on.
+              {liveHero
+                ? 'An analytics terminal that tells you when there is no edge. Every number traces back to the data behind it: the shape above is the last 30 days of Bitcoin, drawn from the same feed the app runs on.'
+                : `An analytics terminal that tells you when there is no edge. Every number traces back to the data behind it. The wave above is a synthetic placeholder curve while the live 30-day Bitcoin candle feed is ${candlesUnavailable ? 'unavailable' : 'loading'}.`}
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <Magnetic>

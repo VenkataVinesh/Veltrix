@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
 import { api } from '@/lib/api'
-import { HeroCanvas } from '@/components/hero-canvas'
+import { HeroCanvas, hasLiveHeroSeries } from '@/components/hero-canvas'
 import { Ambient } from '@/components/motion/ambient'
 import { Cursor, Grain, SplitText } from '@/components/motion/primitives'
 import { fmtPrice } from '@/components/ui/primitives'
@@ -22,13 +22,16 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
     queryFn: () => api.quotes(['BTC', 'ETH', 'SOL', 'BNB']),
     refetchInterval: 30_000,
   })
-  const { data: candleData } = useQuery({
+  const { data: candleData, isError: candlesError } = useQuery({
     queryKey: ['candles', 'BTC', 30],
     queryFn: () => api.candles('BTC', 30),
   })
 
   const quotes = quoteData?.quotes ?? []
   const series = (candleData?.candles ?? []).map((c) => c.c)
+  const liveHero = hasLiveHeroSeries(series)
+  const candlesUnavailable =
+    candlesError || Boolean(candleData?.unavailable) || (candleData !== undefined && !liveHero)
 
   return (
     <div className="min-h-screen bg-background lg:grid lg:grid-cols-[1.05fr_0.95fr]">
@@ -43,10 +46,15 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
         <HeroCanvas series={series} />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/70 via-transparent to-background/95" />
 
-        <div className="relative p-12">
+        <div className="relative flex items-center justify-between gap-4 p-12">
           <Link href="/" className="inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground">
             <ArrowLeft className="h-4 w-4" /> Back to site
           </Link>
+          {!liveHero && (
+            <span className="eyebrow">
+              Synthetic placeholder wave ({candlesUnavailable ? 'live BTC candles unavailable' : 'loading live BTC candles'})
+            </span>
+          )}
         </div>
 
         <div className="relative p-12">

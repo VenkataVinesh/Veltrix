@@ -18,9 +18,34 @@ import { prefersReducedMotion } from '@/lib/use-lenis'
 const LIME = [198, 242, 78] as const
 const LAYERS = 5
 
+export const HERO_MIN_LIVE_POINTS = 9
+
+export function hasLiveHeroSeries(series: number[]): boolean {
+  let count = 0
+  for (const v of series) {
+    if (Number.isFinite(v)) {
+      count++
+      if (count >= HERO_MIN_LIVE_POINTS) return true
+    }
+  }
+  return false
+}
+
+export function getHeroSeries(series: number[]): { data: number[]; isSynthetic: boolean } {
+  const live = series.filter((v) => Number.isFinite(v))
+  if (live.length >= HERO_MIN_LIVE_POINTS) {
+    return { data: live, isSynthetic: false }
+  }
+  return {
+    data: Array.from({ length: 120 }, (_, i) => Math.sin(i / 9) * 0.5 + Math.sin(i / 23) * 0.3),
+    isSynthetic: true,
+  }
+}
+
 export function HeroCanvas({ series }: { series: number[] }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const pointer = useRef({ x: 0.5, y: 0.5, tx: 0.5, ty: 0.5 })
+  const isSynthetic = !hasLiveHeroSeries(series)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -29,11 +54,7 @@ export function HeroCanvas({ series }: { series: number[] }) {
     if (!ctx) return
 
     const reduce = prefersReducedMotion()
-    // Fall back to a gentle synthetic wave if the feed hasn't arrived yet,
-    // so the hero is never blank.
-    const data = series.length > 8
-      ? series
-      : Array.from({ length: 120 }, (_, i) => Math.sin(i / 9) * 0.5 + Math.sin(i / 23) * 0.3)
+    const { data } = getHeroSeries(series)
 
     const min = Math.min(...data)
     const max = Math.max(...data)
@@ -136,6 +157,7 @@ export function HeroCanvas({ series }: { series: number[] }) {
     <canvas
       ref={canvasRef}
       aria-hidden="true"
+      data-series-source={isSynthetic ? 'synthetic' : 'live'}
       className="absolute inset-0 h-full w-full"
     />
   )
